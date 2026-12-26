@@ -364,6 +364,56 @@ try {
   await click("로드뷰 닫기");
   await roadviewDialog.waitFor({ state: "detached" });
   console.log("Turtle menu and roadview dialog verified");
+  // An old but still valid response must refresh before the normal ten
+  // minutes. An outage must neither clear valid data nor extend its life.
+  now = Date.parse("2026-12-27T01:29:00+09:00");
+  await page.clock.install({ time: now });
+  let weatherCalls = 0;
+  await page.route(site + "/api", (route) => {
+    const req = route.request();
+    if (req.method() !== "POST" || req.postDataJSON().a !== "weather")
+      return route.fallback();
+    weatherCalls++;
+    const at =
+      now + (weatherCalls === 1 ? -29 : weatherCalls === 2 ? -14 : 16) * 60_000;
+    const weather = {
+      at,
+      temperature: -20 + weatherCalls,
+      feels: -24,
+      sky: "맑은 밤",
+      hours: [],
+    };
+    return route.fulfill({
+      json: {
+        weather: weatherCalls === 3 || weatherCalls === 4 ? null : weather,
+      },
+    });
+  });
+  await page.goto(site, { waitUntil: "domcontentloaded" });
+  const temp = page.locator(".weather-button");
+  await temp.getByText("-19°C").waitFor();
+  await page.clock.fastForward(45_000);
+  await temp.getByText("-18°C").waitFor();
+  const failedRefresh = page.waitForResponse((response) => {
+    const req = response.request();
+    return (
+      req.url() === site + "/api" &&
+      req.method() === "POST" &&
+      req.postDataJSON().a === "weather"
+    );
+  });
+  await page.clock.fastForward(601_000);
+  await (await failedRefresh).finished();
+  await page.locator('.weather-button[aria-busy="false"]').waitFor();
+  assert.equal(await temp.innerText(), "-18°C");
+  assert.equal(weatherCalls, 3);
+  await page.clock.fastForward(360_000);
+  await temp.getByText("예보").waitFor();
+  await temp.click();
+  await click("다시 시도");
+  await temp.getByText("-15°C").waitFor();
+  assert.equal(weatherCalls, 5);
+  console.log("Weather expiry, failed refresh and retry verified");
   assert.deepEqual(errors, []);
   console.log(
     "Private admin map, access, routes, notes, GPS and reset verified",

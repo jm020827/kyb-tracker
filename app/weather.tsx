@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ChevronRight, CloudOff, ShieldCheck, X } from "lucide-react";
 import type { Weather } from "../lib/weather";
 import { planEnd } from "../lib/itinerary";
@@ -18,16 +18,31 @@ function outlook(hours: Weather["hours"]) {
   return stamp(next.at, true).slice(0, 2) + "시 " + next.sky + " 예보가 있어요";
 }
 
+const minute = 60_000;
+const maxAge = 30 * minute;
+
 // Reuse the request across short visits to the timeline and other tabs.
 let cached:
   { point: string; until: number; data: Promise<Weather | null> } | undefined;
-function load(point: string) {
-  if (cached?.point === point && cached.until > Date.now()) return cached.data;
+function load(point: string, now: number) {
+  if (cached?.point === point && cached.until > Date.now()) return cached;
   const data = api("weather", { point })
     .then((r) => r.weather as Weather | null)
     .catch(() => null);
-  cached = { point, until: Date.now() + 600_000, data };
-  return data;
+  const started = Date.now();
+  const entry = { point, until: started + 10 * minute, data };
+  cached = entry;
+  // Measure freshness from the model timestamp, including after a tab switch.
+  data.then((report) => {
+    if (!report) {
+      if (cached === entry) cached = undefined;
+      return;
+    }
+    const validFor = report.at + maxAge - now;
+    entry.until =
+      started + Math.min(10 * minute, Math.max(10_000, validFor - 30_000));
+  });
+  return entry;
 }
 
 export function WeatherButton({
@@ -49,25 +64,32 @@ export function WeatherButton({
     requestAnimationFrame(() => entry.current?.focus());
   }
   const [report, setWeather] = useState<Weather | null>();
+  const [retry, setRetry] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const clock = useEffectEvent(() => now);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
-      const data = await load(point);
+      setLoading(true);
+      const entry = load(point, clock());
+      const data = await entry.data;
       if (!live) return;
-      setWeather(data);
-      if (!data && cached?.point === point) cached = undefined;
-      const remaining = (cached?.until ?? 0) - Date.now();
-      timer = setTimeout(refresh, data ? Math.max(1000, remaining) : 60_000);
+      setLoading(false);
+      // WeatherButton is keyed by point. A failed refresh must not erase
+      // a still valid report or extend its original timestamp.
+      setWeather((previous) => data ?? previous ?? null);
+      const delay = data ? Math.max(1000, entry.until - Date.now()) : minute;
+      timer = setTimeout(refresh, delay);
     }
     refresh();
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [point]);
+  }, [point, retry]);
   if (report === undefined) return null;
-  const weather = report && now - report.at <= 30 * 60_000 ? report : null;
+  const weather = report && now - report.at <= maxAge ? report : null;
   if (!weather && !trip(now).open) return null;
   const hours = weather?.hours.filter((h) => h.at > now).slice(0, 3) ?? [];
   return (
@@ -75,6 +97,7 @@ export function WeatherButton({
       <button
         type="button"
         className="weather-button"
+        aria-busy={loading}
         aria-haspopup="dialog"
         aria-label={
           weather
@@ -146,9 +169,19 @@ export function WeatherButton({
                   </div>
                 </div>
               ) : (
-                <p role="status" className="my-4">
-                  현재 날씨를 불러오지 못했어요.
-                </p>
+                <div role="status" className="weather-outlook my-4">
+                  {loading
+                    ? "현재 날씨를 확인하고 있어요."
+                    : "현재 날씨를 불러오지 못했어요."}
+                  <button
+                    type="button"
+                    className="mx-auto underline min-h-11"
+                    disabled={loading}
+                    onClick={() => setRetry((x) => x + 1)}
+                  >
+                    다시 시도
+                  </button>
+                </div>
               )}
               {hours.length === 3 && (
                 <>
