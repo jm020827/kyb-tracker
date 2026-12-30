@@ -267,6 +267,8 @@ export function WalkImport({ test }: { test?: TestMode }) {
                 </p>
               ) : !trip(now).open ? (
                 <p>위치 보고 기간이 아닙니다.</p>
+              ) : sharing.arrived ? (
+                <p>서울역에 도착해 위치 공유를 종료했어요.</p>
               ) : !sharing.active ? (
                 <p>내 위치 보고에서 공유를 재개해 주세요.</p>
               ) : (

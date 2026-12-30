@@ -7,6 +7,8 @@ export type PathPoint = Sample & {
   bridge?: boolean;
   report?: boolean;
   markerOnly?: boolean;
+  trainMeters?: number;
+  arrived?: boolean;
   // Interior vertices on the incoming link, never independent GPS reports.
   via?: Geo[];
 };
@@ -107,6 +109,13 @@ export function positionAt(points: PathPoint[], time: number) {
     lat: from.lat + (to.lat - from.lat) * fraction,
     lng: from.lng + (to.lng - from.lng) * fraction,
     meters: Math.round(a.meters + travel),
+    ...(b.trainMeters != null
+      ? {
+          trainMeters: Math.round(
+            b.trainMeters - (b.meters - a.meters - travel),
+          ),
+        }
+      : {}),
     estimated: true,
   };
 }

@@ -34,7 +34,7 @@ const dawn = start + passDay * day + 7 * hour + 20 * 60_000;
 const afterDawn = start + passDay * day + 8 * hour;
 
 export function voyageOf(points: PathPoint[], ended = false): Voyage | null {
-  const reports = points.filter((p) => !p.markerOnly);
+  const reports = points.filter((p) => !p.markerOnly && p.trainMeters == null);
   if (!reports.length) return null;
 
   const line: Spot[] = [];
@@ -78,7 +78,7 @@ export function voyageOf(points: PathPoint[], ended = false): Voyage | null {
   }
 
   const voyage: Voyage = { line, recorded, stops: [], summit: null };
-  if (ended) return voyage;
+  if (ended || points.at(-1)?.trainMeters != null) return voyage;
   const last = reports.at(-1)!;
   const road = roadAhead(last);
   const from = road[0].meters;

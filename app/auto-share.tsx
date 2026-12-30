@@ -99,12 +99,8 @@ export function useAutoShare(uid?: string) {
       );
       setError("");
       try {
-        // A direct tap starts GPS synchronously. Background timers must check
-        // the current owner and sharing version before requesting a fix.
-        const [state, initial] =
-          event?.type === shareNow
-            ? await Promise.all([api("sharing"), currentPoint()])
-            : [await api("sharing"), null];
+        // Check even explicit taps: another device may have reached Seoul.
+        const state = await api("sharing");
         if (!live()) return;
         if (
           !state.active ||
@@ -115,7 +111,7 @@ export function useAutoShare(uid?: string) {
           forgetSharing(ownerId);
           return;
         }
-        const point = initial ?? (await currentPoint());
+        const point = await currentPoint();
         if (!live()) return;
         const result = await api("report", {
           ...point,
@@ -124,8 +120,12 @@ export function useAutoShare(uid?: string) {
           consent: "automatic-immediate",
         });
         if (!live()) return;
-        setStatus("active");
         if (result.at) window.dispatchEvent(new Event(reportEvent));
+        if (result.arrived) {
+          forgetSharing(ownerId);
+          return;
+        }
+        setStatus("active");
       } catch (e) {
         if (!live()) return;
         setStatus("failed");
@@ -201,7 +201,7 @@ export function ShareControl({ auto }: { auto: AutoShare }) {
     document.addEventListener("visibilitychange", ask);
     return () => document.removeEventListener("visibilitychange", ask);
   }, [eligible, key]);
-  if (!owner || !ownerId) return null;
+  if (!owner || !ownerId || sharing.arrived) return null;
   const start = () =>
     run(async () => {
       const state = sharing.ownerId ? sharing : await api("sharing");

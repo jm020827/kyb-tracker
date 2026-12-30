@@ -13,6 +13,7 @@ import {
   MapPin,
   MessageCircle,
   SlidersHorizontal,
+  TrainFront,
   EyeOff,
   X,
   ChevronRight,
@@ -507,12 +508,15 @@ function watchGestures(view: Data) {
   };
 }
 
+type TrainLayer = { visible: boolean; toggle: () => void };
 function MapDisplayMenu({
+  train,
   showWaypoints,
   showNotes,
   setShowWaypoints,
   setShowNotes,
 }: {
+  train?: TrainLayer;
   showWaypoints: boolean;
   showNotes: boolean;
   setShowWaypoints: (show: boolean) => void;
@@ -575,12 +579,26 @@ function MapDisplayMenu({
         >
           <MessageCircle size={15} aria-hidden="true" />
         </button>
+        {train && (
+          <button
+            type="button"
+            className="train-layer"
+            role="switch"
+            aria-label="강릉역에서 서울역까지 귀경 열차 경로 표시"
+            aria-checked={train.visible}
+            onClick={train.toggle}
+          >
+            <TrainFront size={15} aria-hidden="true" />
+            귀경
+          </button>
+        )}
       </div>
     </details>
   );
 }
 
 export function MapView({
+  train,
   points,
   journey,
   bubbles,
@@ -599,6 +617,7 @@ export function MapView({
   test,
   auto,
 }: {
+  train?: TrainLayer;
   test?: TestNotes & {
     controls: React.ReactNode;
     sleeping?: boolean;
@@ -667,8 +686,8 @@ export function MapView({
       showSpeed: typeof window !== "undefined" && localStorage.kybSpeed !== "0",
     };
   });
-  const animate = liveTracker && preferences.animate;
-  const forecast = liveTracker && preferences.forecast;
+  const animate = liveTracker && !train && preferences.animate;
+  const forecast = liveTracker && !train && preferences.forecast;
   const showSpeed = preferences.showSpeed;
   const enabled = animate || forecast;
   const reduced = useDeviceReducedMotion();
@@ -894,7 +913,7 @@ export function MapView({
       map.setCenter(center);
       v.initialCenter = map.getCenter();
     }
-    function draw(path: any[], bridge = false) {
+    function draw(path: any[], bridge = false, stroke = "#117a51") {
       if (path.length === 1 && points.length > 1 && !liveTracker && !past)
         add(
           new m.CustomOverlay({
@@ -908,7 +927,7 @@ export function MapView({
         ? ([[5, "#c2621c"]] as const)
         : ([
             [11, "#fff"],
-            [7, "#117a51"],
+            [7, stroke],
           ] as const);
       for (const [weight, color] of paints)
         add(
@@ -924,19 +943,31 @@ export function MapView({
     }
     if (approach) draw([...approach.map(pos), pos(points[0])]);
     let line: any[] = [];
+    let onTrain = false;
     const route = points.filter((point) => !point.markerOnly);
     for (let i = 0; i < route.length; i++) {
       const point = route[i],
         position = pos(point);
       const bends = point.via?.map((v: Geo) => pos(v)) ?? [];
-      if (i && (point.bridge || point.segment !== route[i - 1].segment)) {
+      if (point.trainMeters != null) {
+        if (!onTrain) {
+          if (i && bends.length) line.push(bends.shift());
+          draw(line);
+          line = line.slice(-1);
+          onTrain = true;
+        }
+        line.push(...bends);
+      } else if (
+        i &&
+        (point.bridge || point.segment !== route[i - 1].segment)
+      ) {
         draw(line);
         if (point.bridge) draw([line.at(-1), ...bends, position], true);
         line = [];
       } else line.push(...bends);
       line.push(position);
     }
-    draw(line);
+    draw(line, false, onTrain ? "#2563eb" : undefined);
 
     const interactive = !past && !preview;
     const marker = document.createElement("div");
@@ -1363,13 +1394,23 @@ export function MapView({
     <>
       <b>
         <span className={past ? "past-dot" : ""} />
-        {place || (past ? "당시 위치" : ended ? "마지막 위치" : "최근 위치")}
+        {p.arrived
+          ? "서울역 도착"
+          : place || (past ? "당시 위치" : ended ? "마지막 위치" : "최근 위치")}
       </b>
       <small>
         {past && "댓글 당시 "}
         {stamp(p.at)} ·{" "}
-        {journey ? <span className="record-label">기록 </span> : "약 "}
-        {(p.meters / 1000).toFixed(1)} km
+        {p.trainMeters != null ? (
+          "귀경 "
+        ) : train ? (
+          "귀경 전 "
+        ) : journey ? (
+          <span className="record-label">기록 </span>
+        ) : (
+          "약 "
+        )}
+        {((p.trainMeters ?? p.meters) / 1000).toFixed(1)} km
       </small>
     </>
   );
@@ -1392,6 +1433,15 @@ export function MapView({
   );
   const displayMenu = (
     <MapDisplayMenu
+      train={
+        train && {
+          visible: train.visible,
+          toggle: () => {
+            if (view.current) view.current.manual = false;
+            train.toggle();
+          },
+        }
+      }
       {...{ showWaypoints, showNotes, setShowWaypoints, setShowNotes }}
     />
   );
@@ -1409,6 +1459,16 @@ export function MapView({
       ].join(" ")}
     >
       <div ref={el} className="map-canvas absolute inset-0" hidden={!!failed} />
+      {!failed && p?.trainMeters != null && (
+        <a
+          className="rail-credit"
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          © OpenStreetMap
+        </a>
+      )}
       {failed && (
         <div className="fallback">
           <Turtle size={55} />
@@ -1623,11 +1683,15 @@ export function MapView({
             <>
               <strong>
                 {selected.estimated ? "추정 위치" : "보고 위치"}　
-                {(selected.meters / 1000).toFixed(2)} km
+                {selected.trainMeters != null && selected.trainMeters >= 0
+                  ? "귀경 " + (selected.trainMeters / 1000).toFixed(2)
+                  : (selected.meters / 1000).toFixed(2)}{" "}
+                km
               </strong>
               <small>
-                지점 사이는 도보 경로나 직선을 따라 일정한 속도로 이동했다고
-                추정해요.
+                {selected.trainMeters != null && selected.trainMeters >= 0
+                  ? "열차 위치는 보고 지점 사이의 선로를 따라 추정해요."
+                  : "지점 사이는 도보 경로나 직선을 따라 일정한 속도로 이동했다고 추정해요."}
               </small>
             </>
           ) : (
@@ -1691,19 +1755,40 @@ export function Tracker({
     waypoints,
     journey,
   } = liveTrack!;
+  const [showTrain, setShowTrain] = useState(
+    () =>
+      typeof window === "undefined" ||
+      localStorage.kybTrainVisibility !== "off",
+  );
+  const train: TrainLayer | undefined =
+    !arg.pin && all.at(-1)?.trainMeters != null
+      ? {
+          visible: showTrain,
+          toggle: () => {
+            localStorage.kybTrainVisibility = showTrain ? "off" : "on";
+            setShowTrain(!showTrain);
+          },
+        }
+      : undefined;
   const { points, replayPoints } = useMemo(() => {
-    if (!arg.pin) return { points: all };
+    if (!arg.pin)
+      return {
+        points: showTrain
+          ? all
+          : all.filter((point) => point.trainMeters == null),
+      };
     const index = all.findIndex((point) => point.id === arg.pin);
     if (index < 0) return { points: [] };
     return {
       points: all.slice(0, index + 1),
       replayPoints: all.slice(index) as PathPoint[],
     };
-  }, [all, arg.pin]);
+  }, [all, arg.pin, showTrain]);
   return (
     <>
       <MapView
         points={points}
+        train={train}
         journey={arg.pin ? null : journey}
         replayPoints={replayPoints}
         bubbles={bubbles}
@@ -1714,7 +1799,7 @@ export function Tracker({
         past={!!arg.pin}
         empty={empty}
         pending={pending}
-        auto={arg.pin ? undefined : auto}
+        auto={arg.pin || all.at(-1)?.arrived ? undefined : auto}
       />
       {error && (
         <small className="notice">
@@ -1747,7 +1832,11 @@ export function Report({ automatic }: { automatic: boolean }) {
     consent(false);
     busy(true);
     problem("");
-    currentPoint()
+    api("sharing")
+      .then((fresh) => {
+        set(fresh);
+        if (fresh.active && fresh.canReport) return currentPoint();
+      })
       .then(preview)
       .catch((e) => problem(e.message))
       .finally(() => busy(false));
@@ -1770,7 +1859,9 @@ export function Report({ automatic }: { automatic: boolean }) {
         ) : (
           <div className="empty">
             <Turtle size={70} />
-            공유 전 내 위치를 확인하세요
+            {state.arrived
+              ? "서울역에 도착해 위치 공유를 종료했어요"
+              : "공유 전 내 위치를 확인하세요"}
           </div>
         )}
         <div className="stack pad">
@@ -1786,7 +1877,7 @@ export function Report({ automatic }: { automatic: boolean }) {
               </small>
             </div>
           )}
-          {trip(now).open ? (
+          {state.arrived ? null : trip(now).open ? (
             state.active ? (
               <>
                 <button className="soft" onClick={locate} disabled={locating}>
@@ -1825,13 +1916,18 @@ export function Report({ automatic }: { automatic: boolean }) {
                   className="primary"
                   onClick={() =>
                     run(async () => {
-                      await api("report", {
+                      const result = await api("report", {
                         ...point,
                         consent: yes ? "immediate" : false,
                         version: state.version,
                       });
+                      if (result.arrived && me) forgetSharing(me.id);
                       home("트래커");
-                      toast("위치를 공개했습니다");
+                      toast(
+                        result.arrived
+                          ? "서울역에 도착해 위치 공유를 종료했어요"
+                          : "위치를 공개했습니다",
+                      );
                     })
                   }
                 >

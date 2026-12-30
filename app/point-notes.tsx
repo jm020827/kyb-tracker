@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { stamp } from "../lib/trip";
-import { currentPoint, reportEvent } from "./auto-share";
+import { currentPoint, reportEvent, forgetSharing } from "./auto-share";
 import { api, type Data, useApp } from "./ui";
 
 type Spot = { point: Data; notes: Data[] };
@@ -246,10 +246,7 @@ export function PointNotes({
         toast("테스트 지도에만 남겼어요");
         return;
       }
-      const [fix, sharing] = await Promise.all([
-        currentPoint(),
-        api("sharing"),
-      ]);
+      const sharing = await api("sharing");
       if (!sharing.canReport || sharing.ownerId !== me.id)
         throw Error("지금은 위치를 공유할 수 없어요.");
       if (!sharing.active)
@@ -257,13 +254,15 @@ export function PointNotes({
           "위치 공유가 중지됐어요. 공유를 재개한 뒤 다시 보내 주세요.",
         );
       if (document.hidden) throw Error("화면으로 돌아온 뒤 다시 보내 주세요.");
-      await api("pointNote", {
+      const fix = await currentPoint();
+      const result = await api("pointNote", {
         ...fix,
         body: draft.trim(),
         ownerId: me.id,
         version: sharing.version,
         consent: "immediate",
       });
+      if (result.arrived) forgetSharing(me.id);
       setDraft("");
       write(false);
       sync();

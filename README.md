@@ -20,6 +20,7 @@ Node.js 24에서 검증했다. 최초 실행 시 `npm ci`와 `npx playwright ins
 | app/page.tsx, app/ui.tsx, app/style.css | 탭, 메뉴 전환, 공통 화면과 통신 |
 | app/account.tsx, lib/auth.ts | 회원가입, 로그인, 이메일 재설정 링크, 관리자 패스키, 프로필 |
 | app/map.tsx, app/locations.tsx, lib/trip.ts, lib/path.ts, lib/location.ts | KST 일정, 격자, 즉시 공개, 중단, 긴급 숨김, 지도와 거리 |
+| lib/return-route.ts, lib/return-rail.json | 강릉역~서울역 귀경 열차 선로 보간과 서울역 도착 판정 |
 | app/diorama-button.tsx, app/diorama, lib/voyage.ts, lib/relief.ts, lib/snow.ts | 3D 지도, 하늘 띠, 지난 시각과 예상 시간표, 적설 |
 | app/social.tsx, lib/content.ts, lib/media.ts | 게시물, 응원, 댓글, 당시 위치, WebP 처리 |
 | app/support.tsx, lib/donation.ts | 계좌, 입금 신청, 연결 승인, 원장, 공개 순위와 이력 |
@@ -27,6 +28,12 @@ Node.js 24에서 검증했다. 최초 실행 시 `npm ci`와 `npx playwright ins
 | app/api/route.ts, lib/db.ts | 서버 세션, CSRF, 요청 제한과 트랜잭션 |
 | app/api/cleanup/route.ts | 매일 만료 자료 정리. CRON_SECRET으로 인증 |
 | supabase/migrations | 비공개 kyb 스키마와 권한 설정 |
+
+## 귀경 열차
+
+- 2026년 12월 30일 12시 25분(KST)부터 위치 보고 사이를 강릉역~서울역 선로로 연결한다. 원본 격자 좌표는 유지한다. 귀경 거리는 도보 진행률에서 제외한다.
+- 서울역 승강장 중심 반경 350m 안에서 위치가 보고되면 도착 지점을 저장하고 같은 트랜잭션에서 공유를 종료한다. 이후의 보고와 공유 재개는 차단된다. 도착 지점을 삭제해도 공유가 다시 켜지지 않는다.
+- 선로 데이터는 [Geofabrik 대한민국 자료](https://download.geofabrik.de/asia/south-korea.html)에서 경강선, 중앙선, 경원선, 경부선을 따라 추출해 단순화했다. [© OpenStreetMap 기여자](https://www.openstreetmap.org/copyright). [가공한 선로 데이터](lib/return-rail.json)는 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)으로 제공한다.
 
 ## 후원 순위 및 기존 신청
 

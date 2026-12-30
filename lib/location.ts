@@ -4,12 +4,19 @@ import { Context, one, rows, check, audit } from "./db";
 import { pathFrom, type Sample } from "./path";
 import { snap, distance, trip, day, type Geo } from "./trip";
 import { journeyProgress } from "./journey";
+import { applyReturn, returnStart, reachedSeoul } from "./return-route";
 import { roadBetween } from "./walk-routes";
 
 // Keep the route published before this change intact, even after a recalculation.
 const roadStart = Date.parse("2026-12-23T06:23:02Z");
 function connectReports(a: Sample, b: Sample, anchor?: Geo) {
-  if (Date.parse(b.at) < roadStart || a.segment < 0 || b.segment < 0) return;
+  if (
+    Date.parse(b.at) >= returnStart ||
+    Date.parse(b.at) < roadStart ||
+    a.segment < 0 ||
+    b.segment < 0
+  )
+    return;
   return roadBetween(a, b, anchor);
 }
 
@@ -49,6 +56,7 @@ function recordedPath(all: Record<string, any>[]) {
     })),
     connectReports,
   );
+  applyReturn(route);
   let next = 0;
   return all.map((row) => {
     if (route[next]?.id === row.id) {
@@ -111,6 +119,11 @@ async function insertWalk(
   check(
     trip(start).open && end <= now && end - start <= day,
     "여정 중에 끝난 하루 이내의 운동을 선택하세요",
+    400,
+  );
+  check(
+    end < returnStart,
+    "강릉역 열차 출발 전의 걷기 기록만 등록할 수 있습니다",
     400,
   );
   const samples = coords.map(([t, lat, lng, segment], i) => {
@@ -191,7 +204,7 @@ export async function location(c: Context, a: string, b: any) {
       from kyb.points t where ${visible} and (${target}::uuid is null or t.id=${target}) order by at desc,segment desc limit 1`,
     );
     if (!p) return { points: [], version: "" };
-    const version = "roads-v3:" + p.id + ":" + p.n;
+    const version = "rail-v1:" + p.id + ":" + p.n;
     if (version === b.version) return { unchanged: true };
     const samples = await rows(
       tx,
@@ -225,11 +238,21 @@ export async function location(c: Context, a: string, b: any) {
     return { items: items.slice(0, 50), more: items.length > 50, walks };
   }
   const state = await one(tx, sql`select * from kyb.sharing for update`);
+  // The lock serializes the last fix with other devices and late requests.
+  // Keep the end of sharing independent of whether the final pin is deleted.
+  const arrived =
+    !state.active &&
+    !!(await one(
+      tx,
+      sql`select 1 from kyb.audit where action='seoulArrival' limit 1`,
+    ));
   if (a === "sharing")
     return {
       ...state,
       ownerId: c.me!.id,
-      canReport: trip(Date.now()).open && process.env.STOP_REPORTS !== "1",
+      arrived,
+      canReport:
+        !arrived && trip(Date.now()).open && process.env.STOP_REPORTS !== "1",
     };
   if (a === "deleteNote") {
     const id = z.uuid().parse(b.id);
@@ -276,6 +299,11 @@ export async function location(c: Context, a: string, b: any) {
     await audit(c, a, id);
     return;
   }
+  check(
+    !arrived || a === "hide" || a === "stop",
+    "서울역에 도착해 위치 공유가 종료됐습니다",
+    409,
+  );
   if (a === "stop" || a === "hide" || a === "resume") {
     if (b.version !== undefined)
       check(
@@ -435,11 +463,18 @@ export async function location(c: Context, a: string, b: any) {
   await tx.execute(
     sql`insert into kyb.points(id,uid,consent,sharing_version,segment,observed,at,visible,lat,lng,meters) values(${id},${c.me!.id},2,${state.version},${state.version},${new Date(observed).toISOString()},${at},${at}::timestamptz,${g.lat},${g.lng},0)`,
   );
+  const finished = reachedSeoul(now, g);
+  if (finished) {
+    await tx.execute(
+      sql`update kyb.sharing set active=false, version=version+1`,
+    );
+    await audit(c, "seoulArrival", id);
+  }
   await recalculate(c);
   await audit(c, automatic ? "autoReport" : "report", id);
   if (writing) {
     await addNote(id);
-    return { at, point: id };
+    return { at, point: id, arrived: finished };
   }
-  return { at };
+  return { at, arrived: finished };
 }

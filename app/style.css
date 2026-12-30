@@ -2227,6 +2227,35 @@ button.record-info:disabled {
     transition: transform 160ms ease-out;
   }
 }
+.map-display-controls .train-layer {
+  width: 86px;
+  padding-left: 49px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.map-display-controls .train-layer::before {
+  right: auto;
+  width: 46px;
+}
+.map-display-controls .train-layer[aria-checked="true"] {
+  color: #2563eb;
+}
+.map-display-controls .train-layer[aria-checked="true"]::before {
+  background: #2563eb;
+}
+.rail-credit {
+  position: absolute;
+  right: 4px;
+  bottom: max(2px, env(safe-area-inset-bottom));
+  z-index: 3;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 15px;
+  color: #364456;
+  background: #fffffff2;
+}
 .map-wide .bridge-note {
   margin-top: env(safe-area-inset-top);
 }
